@@ -24,7 +24,8 @@
   <a href="#download">下载</a> ·
   <a href="#diff">与上游差异</a> ·
   <a href="#build">本地构建</a> ·
-  <a href="#credits">引用致谢</a>
+  <a href="#credits">引用致谢</a> ·
+  <a href="https://linux.do">LINUX DO</a>
 </p>
 
 </div>
@@ -171,6 +172,12 @@ lib/src/
 | **AzukiReader** | [AzukiPann/AzukiReader](https://github.com/AzukiPann/AzukiReader) | 立体书架与滚动物理灵感 |
 | **Wenku8_Flutter** | [P5UEDGK/Wenku8_Flutter](https://github.com/P5UEDGK/Wenku8_Flutter) | 书架视觉与动效参考 |
 | **霞鹜文楷 Lite** | [lxgw/LxgwWenKai-Lite](https://github.com/lxgw/LxgwWenKai-Lite) | 默认中文字体，SIL OFL-1.1 |
+
+---
+
+## 社区
+
+本项目在 [LINUX DO](https://linux.do) 社区交流与推广。
 
 ---
 
