@@ -11,7 +11,7 @@
 <p>
   <a href="https://github.com/slwsjks-design/qingdu/releases/latest"><img src="https://img.shields.io/badge/Release-v2.3.0-2E6FB7?style=flat-square&logo=github" alt="Release v2.3.0"/></a>
   <a href="https://github.com/slwsjks-design/qingdu/actions/workflows/ci.yml"><img src="https://github.com/slwsjks-design/qingdu/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
-  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+"/>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+"/>
   <img src="https://img.shields.io/badge/Flutter-3.47%2B-02569B?style=flat-square&logo=flutter" alt="Flutter 3.47+"/>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-7c3aed?style=flat-square" alt="License GPL-3.0"/></a>
 </p>
