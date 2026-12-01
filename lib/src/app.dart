@@ -1,7 +1,9 @@
 import 'data/persistence.dart';
 
 import 'package:flutter/material.dart';
+
 import 'data/pet_guide.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/database/sakura_database.dart';
@@ -76,44 +78,44 @@ class SakuraApp extends StatelessWidget {
             // 彩蛋层（全黑锁定）在最顶层；激活时拦截返回键，只有重启才能恢复
             builder: (context, child) => WebViewEngineHost(
               child: Stack(
-                    children: [
-                      child ?? const SizedBox.shrink(),
-                      // 精简版：已移除陀螺仪光晕装饰
-                      // 精简版：已移除桌宠 / 看板娘引导 / 彩蛋层
-                      AnimatedBuilder(
-                        animation: Listenable.merge([
-                          persistenceFailures,
-                          restoredDataAwaitingRestart,
-                        ]),
-                        builder: (context, _) =>
-                            persistenceFailures.value.isEmpty &&
-                                !restoredDataAwaitingRestart.value
-                            ? const SizedBox.shrink()
-                            : Positioned(
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                child: SafeArea(
-                                  child: Material(
-                                    color: Color(0xFFFFE0B2),
-                                    child: Padding(
-                                      padding: EdgeInsets.all(10),
-                                      child: Text(
-                                        restoredDataAwaitingRestart.value
-                                            ? '备份已恢复，请关闭并重新打开应用后继续使用。'
-                                            : '部分数据尚未保存，请检查存储空间后重试。读取失败的原文件已保留。',
-                                        style: TextStyle(
-                                          color: Color(0xFF3E2723),
-                                          fontSize: 13,
-                                        ),
-                                      ),
+                children: [
+                  child ?? const SizedBox.shrink(),
+                  // 精简版：已移除陀螺仪光晕装饰
+                  // 精简版：已移除桌宠 / 看板娘引导 / 彩蛋层
+                  AnimatedBuilder(
+                    animation: Listenable.merge([
+                      persistenceFailures,
+                      restoredDataAwaitingRestart,
+                    ]),
+                    builder: (context, _) =>
+                        persistenceFailures.value.isEmpty &&
+                            !restoredDataAwaitingRestart.value
+                        ? const SizedBox.shrink()
+                        : Positioned(
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            child: SafeArea(
+                              child: Material(
+                                color: Color(0xFFFFE0B2),
+                                child: Padding(
+                                  padding: EdgeInsets.all(10),
+                                  child: Text(
+                                    restoredDataAwaitingRestart.value
+                                        ? '备份已恢复，请关闭并重新打开应用后继续使用。'
+                                        : '部分数据尚未保存，请检查存储空间后重试。读取失败的原文件已保留。',
+                                    style: TextStyle(
+                                      color: Color(0xFF3E2723),
+                                      fontSize: 13,
                                     ),
                                   ),
                                 ),
                               ),
-                      ),
-                    ],
+                            ),
+                          ),
                   ),
+                ],
+              ),
             ),
             // 首启条款：开屏之后、进入书架之前弹出（同意后写入设置，仅首启一次）
             home: AgreementGate(

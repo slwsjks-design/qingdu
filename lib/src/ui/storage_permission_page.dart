@@ -12,10 +12,18 @@ class StoragePermissionPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final titleColor = isDark ? const Color(0xFFF3E8F5) : const Color(0xFF5A3A55);
-    final bodyColor = isDark ? const Color(0xFFCBB8CE) : const Color(0xFF7A5E75);
-    final hintColor = isDark ? const Color(0xFF9C8BA0) : const Color(0xFF9A7E93);
-    final stepTextColor = isDark ? const Color(0xFFDCCDE0) : const Color(0xFF6A4E65);
+    final titleColor = isDark
+        ? const Color(0xFFF3E8F5)
+        : const Color(0xFF5A3A55);
+    final bodyColor = isDark
+        ? const Color(0xFFCBB8CE)
+        : const Color(0xFF7A5E75);
+    final hintColor = isDark
+        ? const Color(0xFF9C8BA0)
+        : const Color(0xFF9A7E93);
+    final stepTextColor = isDark
+        ? const Color(0xFFDCCDE0)
+        : const Color(0xFF6A4E65);
     return Scaffold(
       backgroundColor: isDark ? const Color(0xFF121212) : Colors.white,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
@@ -26,18 +34,26 @@ class StoragePermissionPage extends StatelessWidget {
             child: Column(
               children: [
                 const Spacer(),
-                Icon(Icons.folder_open_rounded,
-                    size: 72, color: isDark ? Colors.white70 : Colors.black54),
+                Icon(
+                  Icons.folder_open_rounded,
+                  size: 72,
+                  color: isDark ? Colors.white70 : Colors.black54,
+                ),
                 const SizedBox(height: 20),
-                Text('欢迎来到轻读',
-                    style: TextStyle(
-                        fontSize: 26,
-                        fontWeight: FontWeight.w900,
-                        color: titleColor)),
+                Text(
+                  '欢迎来到轻读',
+                  style: TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w900,
+                    color: titleColor,
+                  ),
+                ),
                 const SizedBox(height: 10),
-                Text('为了整理你的本地小说，\n需要授予「所有文件访问」权限。',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: bodyColor, height: 1.6)),
+                Text(
+                  '为了整理你的本地小说，\n需要授予「所有文件访问」权限。',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: bodyColor, height: 1.6),
+                ),
                 const Spacer(),
                 Container(
                   padding: const EdgeInsets.all(18),
@@ -51,19 +67,18 @@ class StoragePermissionPage extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _Step(
-                          index: 1,
-                          text: '点击下方按钮，进入系统权限页面',
-                          color: stepTextColor),
+                        index: 1,
+                        text: '点击下方按钮，进入系统权限页面',
+                        color: stepTextColor,
+                      ),
                       const SizedBox(height: 10),
                       _Step(
-                          index: 2,
-                          text: '允许「所有文件访问」权限',
-                          color: stepTextColor),
+                        index: 2,
+                        text: '允许「所有文件访问」权限',
+                        color: stepTextColor,
+                      ),
                       const SizedBox(height: 10),
-                      _Step(
-                          index: 3,
-                          text: '回到应用即可自动继续',
-                          color: stepTextColor),
+                      _Step(index: 3, text: '回到应用即可自动继续', color: stepTextColor),
                     ],
                   ),
                 ),

@@ -303,7 +303,8 @@ class PetStore extends ChangeNotifier with ReliablePersistence {
           motionEnabled = data['motionEnabled'] as bool? ?? true;
           pausedUntil = (data['pausedUntil'] as num?)?.toInt() ?? 0;
           petHidden =
-              data['petHidden'] as bool? ?? !(data['enabled'] as bool? ?? false); // 精简版：默认隐藏
+              data['petHidden'] as bool? ??
+              !(data['enabled'] as bool? ?? false); // 精简版：默认隐藏
           final inv = data['inventory'];
           if (inv is Map) {
             inv.forEach((k, v) {

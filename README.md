@@ -11,7 +11,7 @@
 <p>
   <a href="https://github.com/slwsjks-design/qingdu/releases/latest"><img src="https://img.shields.io/badge/Release-v2.3.0-2E6FB7?style=flat-square&logo=github" alt="Release v2.3.0"/></a>
   <a href="https://github.com/slwsjks-design/qingdu/actions/workflows/ci.yml"><img src="https://github.com/slwsjks-design/qingdu/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
-  <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+"/>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+"/>
   <img src="https://img.shields.io/badge/Flutter-3.47%2B-02569B?style=flat-square&logo=flutter" alt="Flutter 3.47+"/>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-7c3aed?style=flat-square" alt="License GPL-3.0"/></a>
 </p>
@@ -99,7 +99,7 @@ AI 伴读支持云端 API 与端侧离线推理两种模式。
 前往 [Releases](https://github.com/slwsjks-design/qingdu/releases/latest) 下载 APK。
 
 - 当前版本：`2.3.0`
-- Android：7.0 / API 24 及以上
+- Android：8.0 / API 26 及以上
 - 检查更新仓库：`https://github.com/slwsjks-design/qingdu/releases/latest`
 
 应用内「当前版本」与「检查新版本」均使用上述仓库信息。
@@ -110,7 +110,7 @@ AI 伴读支持云端 API 与端侧离线推理两种模式。
 
 ## 本地构建
 
-环境要求：Flutter 3.47+（Dart 3.13+）、Android SDK（API 24+）、JDK 17。
+环境要求：Flutter 3.47+（Dart 3.13+）、Android SDK（API 26+）、JDK 17+。
 
 ```bash
 flutter pub get
@@ -118,7 +118,11 @@ dart format --output=none --set-exit-if-changed lib test
 flutter analyze
 flutter test
 
-flutter build apk --release --split-per-abi --target-platform android-arm64
+# 单 ABI（体积最小，绝大多数手机都是 arm64）
+flutter build apk --release --target-platform android-arm64
+
+# 需要同时出多个 ABI 时改用（产物为 app-arm64-v8a-release.apk 等）
+flutter build apk --release --split-per-abi
 ```
 
 目录结构：
@@ -126,7 +130,7 @@ flutter build apk --release --split-per-abi --target-platform android-arm64
 ```text
 lib/src/
 ├── core/       # 数据库、安全存储、基础组件
-├── data/       # 书架、TXT/EPUB 解析、分页、TTS、模型目录
+├── data/       # 书架、TXT/EPUB 解析、分页、TTS、在线朗读引擎、模型目录
 ├── features/   # 阅读器、批注、AI 伴读、书源工具
 ├── platform/   # Android 原生桥接
 ├── source/     # Legado 3.0 书源引擎

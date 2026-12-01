@@ -865,23 +865,23 @@ class _ShelfPageState extends State<ShelfPage> {
     final bottomClearance =
         MediaQuery.paddingOf(context).bottom + (shortLandscape ? 84 : 104);
     return EmptyState(
-        icon: Icons.auto_stories_outlined,
+      icon: Icons.auto_stories_outlined,
 
-        title: '书架还空着呢',
-        subtitle: '点击右下角「+」\n导入本地 TXT / EPUB 小说吧',
-        bottomClearance: bottomClearance,
-        actions: [
-          FilledButton.icon(
-            onPressed: () => _pickFiles(),
-            icon: const Icon(Icons.upload_file_rounded),
-            label: const Text('导入文件'),
-          ),
-          OutlinedButton.icon(
-            onPressed: () => _scanFolder(),
-            icon: const Icon(Icons.folder_open_rounded),
-            label: const Text('扫描文件夹'),
-          ),
-        ],
+      title: '书架还空着呢',
+      subtitle: '点击右下角「+」\n导入本地 TXT / EPUB 小说吧',
+      bottomClearance: bottomClearance,
+      actions: [
+        FilledButton.icon(
+          onPressed: () => _pickFiles(),
+          icon: const Icon(Icons.upload_file_rounded),
+          label: const Text('导入文件'),
+        ),
+        OutlinedButton.icon(
+          onPressed: () => _scanFolder(),
+          icon: const Icon(Icons.folder_open_rounded),
+          label: const Text('扫描文件夹'),
+        ),
+      ],
     );
   }
 

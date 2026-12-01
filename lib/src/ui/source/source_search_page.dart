@@ -554,7 +554,11 @@ class _IdleView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.auto_stories_outlined, size: 150, color: Colors.white24),
+            const Icon(
+              Icons.auto_stories_outlined,
+              size: 150,
+              color: Colors.white24,
+            ),
             const SizedBox(height: 16),
             Text(
               hasSources ? '输入关键词，一次搜索所有书源' : '先导入书源，或贴入小说站链接由 AI 一键生成',

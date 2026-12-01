@@ -417,7 +417,8 @@ class AppPrefs extends ChangeNotifier with ReliablePersistence {
               data.containsKey('aiApiKey') || data.containsKey('webdavPass');
           themeMode = _themeModeFrom(data['themeMode'] as String?);
           accentIndex = (data['accentIndex'] as num?)?.toInt() ?? 2; // 精简版
-          showSplashAnimation = data['showSplashAnimation'] as bool? ?? false; // 精简版
+          showSplashAnimation =
+              data['showSplashAnimation'] as bool? ?? false; // 精简版
           visualStyle = visualStylePresetFrom(data['visualStyle'] as String?);
           shelfPlankStyle = shelfPlankStyleFrom(
             data['shelfPlankStyle'] as String?,
