@@ -164,7 +164,7 @@ class ShelfHeader extends StatelessWidget {
                       children: [
                         Flexible(
                           child: Text(
-                            isWashi ? '桜読 · 書房' : '轻读',
+                            '轻读',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.titleLarge
@@ -199,7 +199,7 @@ class ShelfHeader extends StatelessWidget {
                                 : null,
                           ),
                           child: Text(
-                            isLiquid ? '✦ 流光' : (isWashi ? '和紙' : '桜書房'),
+                            isLiquid ? '✦ 流光' : (isWashi ? '和纸' : '书房'),
                             style: TextStyle(
                               fontSize: 9.5,
                               fontWeight: FontWeight.w700,
@@ -376,7 +376,7 @@ class _AnimePopHeader extends StatelessWidget {
                           children: [
                             const Flexible(
                               child: Text(
-                                '桜読・蔵書',
+                                '轻读・藏书',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(

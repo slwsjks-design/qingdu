@@ -122,6 +122,19 @@ class ReaderAnnotationStore extends ChangeNotifier {
 
   final SakuraDatabase? database;
   final List<ReaderAnnotation> _items = <ReaderAnnotation>[];
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  /// 异步读写完成时页面可能已经退出，不能再通知已销毁的监听者。
+  void _safeNotify() {
+    if (_disposed) return;
+    notifyListeners();
+  }
 
   List<ReaderAnnotation> get all => List.unmodifiable(_items);
 
@@ -138,10 +151,11 @@ class ReaderAnnotationStore extends ChangeNotifier {
     final db = database;
     if (db == null) return;
     final rows = await db.loadAnnotationsForBook(bookId);
+    if (_disposed) return;
     _items
       ..clear()
       ..addAll(rows.map(ReaderAnnotation.fromDbRow));
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<ReaderAnnotation> save(ReaderAnnotation annotation) async {
@@ -164,7 +178,7 @@ class ReaderAnnotationStore extends ChangeNotifier {
       }
       return a.createdAt.compareTo(b.createdAt);
     });
-    notifyListeners();
+    _safeNotify();
     return annotation;
   }
 
@@ -174,6 +188,6 @@ class ReaderAnnotationStore extends ChangeNotifier {
       await db.deleteAnnotation(id);
     }
     _items.removeWhere((a) => a.id == id);
-    notifyListeners();
+    _safeNotify();
   }
 }

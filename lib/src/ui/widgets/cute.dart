@@ -26,40 +26,6 @@ class PetalLogo extends StatelessWidget {
   }
 }
 
-class _PetalLogoPainter extends CustomPainter {
-  _PetalLogoPainter(this.color, this.centerColor);
-
-  final Color color;
-  final Color centerColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final r = size.shortestSide / 2;
-    final petal = Paint()..color = color;
-    final petalLight = Paint()..color = Color.lerp(color, Colors.white, .35)!;
-    for (var i = 0; i < 5; i++) {
-      canvas.save();
-      canvas.translate(center.dx, center.dy);
-      canvas.rotate(i * math.pi * 2 / 5);
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset(0, -r * .52),
-          width: r * .62,
-          height: r * .92,
-        ),
-        i.isEven ? petal : petalLight,
-      );
-      canvas.restore();
-    }
-    canvas.drawCircle(center, r * .2, Paint()..color = centerColor);
-  }
-
-  @override
-  bool shouldRepaint(covariant _PetalLogoPainter old) =>
-      old.color != color || old.centerColor != centerColor;
-}
-
 /// 圆角软卡片（带粉嫩的柔和阴影）。
 class SoftCard extends StatelessWidget {
   const SoftCard({

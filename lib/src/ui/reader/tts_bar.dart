@@ -88,7 +88,7 @@ class TtsBar extends StatelessWidget {
                           minHeight: 3,
                           backgroundColor: fg.withValues(alpha: .18),
                           valueColor: AlwaysStoppedAnimation<Color>(
-                            dark ? const Color(0xFFFFB7C5) : Colors.pinkAccent,
+                            Theme.of(context).colorScheme.primary,
                           ),
                         ),
                       ),
@@ -162,9 +162,7 @@ class TtsBar extends StatelessWidget {
               Icon(
                 active ? Icons.timer_rounded : Icons.timer_outlined,
                 size: 19,
-                color: active
-                    ? (dark ? const Color(0xFFFFB7C5) : Colors.pinkAccent)
-                    : fg,
+                color: active ? fg : fgDim,
               ),
               if (badge != null) ...[
                 const SizedBox(width: 2),
@@ -173,7 +171,7 @@ class TtsBar extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: dark ? const Color(0xFFFFB7C5) : Colors.pinkAccent,
+                    color: fg,
                   ),
                 ),
               ],

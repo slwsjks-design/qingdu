@@ -5,8 +5,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'native_bridge.dart';
+import '../data/http_tts_engine.dart';
+import '../data/http_tts_store.dart';
 import '../data/tts_voice_catalog.dart';
 import '../data/tts_voice_store.dart';
+import 'http_tts_client.dart';
 import 'offline_tts.dart';
 
 /// 系统朗读（TTS）服务：封装原生 TextToSpeech。
@@ -46,6 +49,18 @@ class TtsService extends ChangeNotifier {
 
   /// 是否正在用内置离线语音（系统引擎全都用不了时的兜底）。
   bool _usingOffline = false;
+
+  /// 当前是否在用在线朗读引擎（HttpTTS）。
+  bool _usingHttp = false;
+
+  /// 当前选中的在线引擎（null = 未选）。
+  HttpTtsEngine? _httpEngine;
+
+  /// 在线引擎合成文件目录。
+  String? _httpDir;
+
+  /// 在线引擎预合成结果（与内置离线语音的 bool 结果分开存）。
+  Future<String?>? _httpPrefetchFuture;
 
   /// 当前选中的语音包 id 与说话人（多说话人模型用）。
   String _voicePack = ttsVoiceCatalog.first.id;
@@ -179,6 +194,12 @@ class TtsService extends ChangeNotifier {
   /// 当前是否在用内置离线语音（设置页据此显示「内置语音」）。
   bool get usingOffline => _usingOffline;
 
+  /// 当前是否在用在线朗读引擎（设置页据此显示「在线引擎」）。
+  bool get usingHttp => _usingHttp;
+
+  /// 当前选中的在线引擎名（未选则 null）。
+  String? get httpEngineName => _httpEngine?.name;
+
   /// 设置页用的引擎候选列表：内置语音排在最前，避免用户「一个都装不了」。
   static const String builtinEngineId = OfflineTtsEngine.engineId;
 
@@ -213,6 +234,11 @@ class TtsService extends ChangeNotifier {
     // 用户显式选了内置语音 → 不走系统引擎，直接起离线引擎
     if (_preferredEngine == builtinEngineId) {
       return _ensureOffline();
+    }
+
+    // 用户选了在线朗读引擎（HttpTTS）→ 不走系统引擎
+    if (HttpTtsEngine.isHttpEngineId(_preferredEngine)) {
+      return _ensureHttp(_preferredEngine!);
     }
 
     final candidates = <String?>[
@@ -311,6 +337,32 @@ class TtsService extends ChangeNotifier {
   }
 
   /// 断开原生 TTS（换引擎 / 重试前调用）。
+  /// 启用在线朗读引擎（HttpTTS）：校验引擎存在且已启用即可，无需系统 TTS。
+  Future<bool> _ensureHttp(String engineId) async {
+    final store = HttpTtsStore.shared;
+    final engine = store?.byEngineId(engineId);
+    if (engine == null) {
+      _ready = false;
+      _lastError = '未找到该在线朗读引擎，请重新选择';
+      notifyListeners();
+      return false;
+    }
+    if (!engine.enabled) {
+      _ready = false;
+      _lastError = '该在线朗读引擎已停用，请重新选择';
+      notifyListeners();
+      return false;
+    }
+    _httpEngine = engine;
+    _usingHttp = true;
+    _usingOffline = false;
+    _ready = true;
+    _activeEngine = engineId;
+    _lastError = null;
+    notifyListeners();
+    return true;
+  }
+
   Future<void> _teardown() async {
     try {
       await _channel.invokeMethod('ttsShutdown');
@@ -319,6 +371,8 @@ class TtsService extends ChangeNotifier {
     _speaking = false;
     _index = -1;
     _usingOffline = false;
+    _usingHttp = false;
+    _httpEngine = null;
   }
 
   /// 重置错误状态并强制重新初始化（设置页「重试」用）。
@@ -503,6 +557,10 @@ class TtsService extends ChangeNotifier {
       await _speakOffline(_paragraphs[i], i);
       return;
     }
+    if (_usingHttp) {
+      await _speakHttp(_paragraphs[i], i);
+      return;
+    }
     try {
       await _channel.invokeMethod('ttsSpeak', {
         'text': _paragraphs[i],
@@ -586,6 +644,137 @@ class TtsService extends ChangeNotifier {
         _prefetchFuture = null;
       }
     }
+  }
+
+  // ---------- 在线朗读引擎（HttpTTS） ----------
+
+  String _httpPrefetchKey(int index, String clean) =>
+      '$index|${_rate.toStringAsFixed(2)}|${_httpEngine?.id}|${clean.hashCode}';
+
+  /// 在线引擎：请求合成 → 音频落地 → 交给原生播放。
+  Future<void> _speakHttp(String text, int index) async {
+    final engine = _httpEngine;
+    if (engine == null) {
+      _lastError = '未选择在线朗读引擎';
+      notifyListeners();
+      return;
+    }
+    final seq = ++_speakSeq;
+    final dir = await _httpPath();
+    if (!_speaking) return;
+    final clean = text.replaceAll(RegExp(r'[\u0001-\u0008\u000b-\u001f]'), '');
+    final key = _httpPrefetchKey(index, clean);
+    final outPath = '$dir/p$index';
+
+    String? path;
+    if (_prefetchKey == key && _httpPrefetchFuture != null) {
+      path = await _httpPrefetchFuture!;
+      _httpPrefetchFuture = null;
+    } else {
+      _prefetchKey = key;
+      _prefetchSeq = seq;
+      path = await _synthesizeHttp(engine, clean, outPath);
+    }
+
+    // 合成期间用户可能已经暂停 / 跳段：只播最新那次
+    if (seq != _speakSeq || !_speaking || _index != index) return;
+    if (path == null) {
+      notifyListeners();
+      return;
+    }
+    try {
+      await _channel.invokeMethod<bool>('ttsPlayFile', {
+        'path': path,
+        'utteranceId': 'p$index',
+      });
+    } catch (_) {}
+
+    if (seq == _speakSeq && _speaking && !_paused) {
+      unawaited(_prefetchHttp(index + 1, seq, dir));
+    }
+  }
+
+  Future<String?> _synthesizeHttp(
+    HttpTtsEngine engine,
+    String text,
+    String outPath,
+  ) async {
+    try {
+      final result = await HttpTtsClient.instance.synthesize(
+        engine: engine,
+        text: text,
+        speed: (_rate * 10).round(),
+        outputDir: File(outPath).parent.path,
+        fileName: File(outPath).uri.pathSegments.last,
+      );
+      return result.path;
+    } on HttpTtsTemplateException catch (e) {
+      _lastError = e.message;
+      return null;
+    } on HttpTtsException catch (e) {
+      _lastError = e.message;
+      return null;
+    } catch (e) {
+      _lastError = '在线朗读失败：$e';
+      return null;
+    }
+  }
+
+  Future<void> _prefetchHttp(int nextIndex, int seq, String dir) async {
+    final engine = _httpEngine;
+    if (engine == null) return;
+    if (nextIndex < 0 || nextIndex >= _paragraphs.length) return;
+    if (!_speaking || _paused || seq != _speakSeq) return;
+    final clean = _paragraphs[nextIndex].replaceAll(
+      RegExp(r'[\u0001-\u0008\u000b-\u001f]'),
+      '',
+    );
+    if (clean.trim().isEmpty) return;
+    final key = _httpPrefetchKey(nextIndex, clean);
+    if (_prefetchKey == key && _httpPrefetchFuture != null) return;
+    _prefetchKey = key;
+    _prefetchSeq = seq;
+    final fut = _synthesizeHttp(engine, clean, '$dir/p$nextIndex');
+    _httpPrefetchFuture = fut;
+    try {
+      await fut;
+    } catch (_) {
+      if (_prefetchSeq == seq && _prefetchKey == key) {
+        _httpPrefetchFuture = null;
+      }
+    }
+  }
+
+  /// 直接在原生侧播放一个本地音频文件（设置页「测试」用）。
+  Future<bool> playTestFile(String path) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('ttsPlayFile', {
+        'path': path,
+        'utteranceId': 'test',
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 取 App 缓存目录下的子目录（不存在则创建）。
+  Future<String> cacheSubDir(String name) async {
+    final dirs = await NativeBridge.appDirs();
+    final dir = Directory('${dirs.cache}/$name');
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    return dir.path;
+  }
+
+  /// 在线引擎音频落地目录（App 缓存目录下 http_tts/）。
+  Future<String> _httpPath() async {
+    final cached = _httpDir;
+    if (cached != null) return cached;
+    final dirs = await NativeBridge.appDirs();
+    final dir = Directory('${dirs.cache}/http_tts');
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    _httpDir = dir.path;
+    return dir.path;
   }
 
   /// 合成文件落地目录（App 缓存目录下 tts_speech/）。

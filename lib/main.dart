@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'src/app.dart';
 import 'src/core/database/sakura_database.dart';
 import 'src/data/book_store.dart';
+import 'src/data/http_tts_store.dart';
 import 'src/data/local_llm.dart';
 import 'src/data/pet_store.dart';
 import 'src/data/prefs.dart';
@@ -39,11 +40,13 @@ void main() {
   final bookmarkStore = BookmarkStore();
   final statsStore = StatsStore();
   final petStore = PetStore();
+  final httpTtsStore = HttpTtsStore();
 
   SourceStore.shared = sourceStore;
   BookmarkStore.shared = bookmarkStore;
   StatsStore.shared = statsStore;
   PetStore.shared = petStore;
+  HttpTtsStore.shared = httpTtsStore;
   ReaderPage.defaultTextPurifier = ReplaceRuleStore.applyRules;
   ReaderPage.defaultAskAiHandler =
       (
@@ -69,6 +72,7 @@ void main() {
     prefs.flush,
     store.flush,
     sourceStore.flush,
+    httpTtsStore.flush,
     bookmarkStore.flush,
     statsStore.flush,
     petStore.flush,
@@ -102,6 +106,7 @@ void main() {
       bookmarkStore: bookmarkStore,
       statsStore: statsStore,
       petStore: petStore,
+      httpTtsStore: httpTtsStore,
     ),
   );
 }
@@ -134,6 +139,7 @@ Future<void> _bootstrapAndHydrate({
   required BookmarkStore bookmarkStore,
   required StatsStore statsStore,
   required PetStore petStore,
+  required HttpTtsStore httpTtsStore,
 }) async {
   final appDirs = await appDirsFuture;
   SourceHttpClient.defaultCookieDir = p.join(appDirs.files, 'cookies');
@@ -155,8 +161,14 @@ Future<void> _bootstrapAndHydrate({
   // 阶段 2（次要数据）：后台静默补齐凭据/字体/净化规则/书源/书签/统计
   await Future.wait(<Future<void>>[
     prefs.completeDeferredLoad(),
-    ReplaceRuleStore.shared.load(),
+    ReplaceRuleStore.shared.load().then((_) async {
+      if (!prefs.builtinRulesApplied) {
+        final report = await ReplaceRuleStore.shared.ensureBuiltinRules();
+        if (report.error == null) prefs.setBuiltinRulesApplied(true);
+      }
+    }),
     sourceStore.load().then((_) => sourceStore.ensureBuiltinSources()),
+    httpTtsStore.load().then((_) => httpTtsStore.ensureBuiltinEngines()),
     bookmarkStore.load(),
     statsStore.load(),
   ]);

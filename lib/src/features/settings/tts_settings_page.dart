@@ -10,6 +10,9 @@ import '../../data/tts_voice_catalog.dart';
 import '../../data/tts_voice_store.dart';
 import '../../platform/native_bridge.dart';
 import '../../platform/tts_service.dart';
+import '../../data/http_tts_engine.dart';
+import '../../data/http_tts_store.dart';
+import 'http_tts_settings_page.dart';
 
 /// 听书与离线语音设置页：引擎检测、系统音色、离线语音包下载与 AI 分角色朗读。
 class TtsSettingsPage extends StatefulWidget {
@@ -163,12 +166,30 @@ class _TtsSettingsPageState extends State<TtsSettingsPage> {
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
+                                  // 当前选中的在线引擎也要出现在列表里，
+                                  // 否则 Dropdown 找不到匹配值会直接断言崩溃。
+                                  if (HttpTtsEngine.isHttpEngineId(
+                                        widget.prefs.ttsEngine,
+                                      ) &&
+                                      !engines.contains(widget.prefs.ttsEngine))
+                                    DropdownMenuItem(
+                                      value: widget.prefs.ttsEngine,
+                                      child: Text(
+                                        '在线 · ${HttpTtsStore.shared?.byEngineId(widget.prefs.ttsEngine)?.name ?? 'HTTP 引擎'}',
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
                                 ],
                                 onChanged: (v) => _changeTtsEngine(v ?? ''),
                               ),
                             ],
+                            const SizedBox(height: 6),
+                            _httpTtsEntry(context),
                             if (engines != null &&
                                 engines.isNotEmpty &&
+                                !HttpTtsEngine.isHttpEngineId(
+                                  widget.prefs.ttsEngine,
+                                ) &&
                                 widget.prefs.ttsEngine !=
                                     TtsService.builtinEngineId) ...[
                               const SizedBox(height: 10),
@@ -655,6 +676,41 @@ class _TtsSettingsPageState extends State<TtsSettingsPage> {
           : '检测到 ${list.length} 个引擎';
       _ttsProbeOk = true;
     });
+  }
+
+  /// 「在线朗读引擎（HTTP）」入口：显示当前选中的在线引擎与可用数量。
+  Widget _httpTtsEntry(BuildContext context) {
+    final store = HttpTtsStore.shared;
+    final enabled = store?.enabled.length ?? 0;
+    final current = HttpTtsEngine.isHttpEngineId(widget.prefs.ttsEngine)
+        ? store?.byEngineId(widget.prefs.ttsEngine)?.name
+        : null;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      leading: const Icon(Icons.cloud_queue_rounded, size: 20),
+      title: const Text('在线朗读引擎（HTTP）', style: TextStyle(fontSize: 14)),
+      subtitle: Text(
+        current != null
+            ? '当前：$current'
+            : enabled > 0
+            ? '内置 $enabled 个可用引擎，点此选择'
+            : '暂无可用的在线引擎',
+        style: const TextStyle(fontSize: 12),
+      ),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () async {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => HttpTtsSettingsPage(prefs: widget.prefs),
+          ),
+        );
+        if (!context.mounted) return;
+        await TtsService.instance.setPreferredEngine(widget.prefs.ttsEngine);
+        if (!mounted) return;
+        setState(() {});
+      },
+    );
   }
 
   Future<void> _changeTtsEngine(String engine) async {

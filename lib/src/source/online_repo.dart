@@ -162,23 +162,32 @@ class OnlineRepo {
     String key, {
     int page = 1,
     void Function(SourceSearchResult r)? onSourceDone,
+    List<BookSource>? sources,
   }) async {
     _cancelled = false;
-    final sources = store.enabled;
+    final targets = sources ?? searchableSources();
     final results = <SourceSearchResult>[];
-    if (sources.isEmpty) return results;
+    if (targets.isEmpty) return results;
 
     var next = 0;
-    final total = sources.length;
+    final total = targets.length;
     Future<void> worker() async {
       while (true) {
         if (_cancelled) return;
         final i = next++;
         if (i >= total) return;
-        final r = await searchOne(sources[i], key, page: page).timeout(
+        // 关键：换源之间必须让出一次「事件循环」（Timer，而不是微任务）。
+        //
+        // 解析规则（CSS/XPath/JSON/JS）是同步 CPU 工作，跑在 UI isolate 上。
+        // 8 个 worker 连续解析时，Dart 只会在微任务之间插队，触摸事件排在
+        // 事件队列里永远轮不到 → 5 秒后系统判定 ANR（实测日志：
+        // "Input dispatching timed out ... Waited 5000ms"）。
+        // 这里每换一个源就等一个 0ms 定时器，让 UI 有机会处理输入与绘制。
+        await Future<void>.delayed(Duration.zero);
+        final r = await searchOne(targets[i], key, page: page).timeout(
           perSourceTimeout,
           onTimeout: () =>
-              SourceSearchResult(source: sources[i], error: '该源超时，可单独重试'),
+              SourceSearchResult(source: targets[i], error: '该源超时，可单独重试'),
         );
         if (_cancelled) return;
         results.add(r);
@@ -190,7 +199,7 @@ class OnlineRepo {
     await Future.wait(List.generate(n, (_) => worker()));
 
     final order = <String, int>{
-      for (var i = 0; i < sources.length; i++) sources[i].bookSourceUrl: i,
+      for (var i = 0; i < targets.length; i++) targets[i].bookSourceUrl: i,
     };
     results.sort(
       (a, b) => (order[a.source.bookSourceUrl] ?? 0).compareTo(
@@ -213,6 +222,10 @@ class OnlineRepo {
       if (rawUrl == null || rawUrl.trim().isEmpty) {
         throw const FormatException('未配置搜索地址（searchUrl）');
       }
+      // 脚本自身是死循环：直接判为不可用，避免整个搜索卡死。
+      if (hasDeathLoop(rawUrl) || isUnsafeSource(source)) {
+        throw const FormatException('书源脚本含死循环（while(1)），已跳过');
+      }
       final req = await buildRequestAsync(
         rawUrl,
         source.bookSourceUrl,
@@ -221,7 +234,7 @@ class OnlineRepo {
         cookieBridge: _client,
         httpAsync: _client.asJsAsyncHttpCallback(timeout: perSourceTimeout),
       );
-      final headers = _mergeHeaders(source, req.options);
+      final headers = _mergeHeaders(source, req.options, targetUrl: req.url);
       final method = (req.options['method']?.toString() ?? 'GET').toUpperCase();
       final charset = req.options['charset']?.toString();
 
@@ -450,10 +463,107 @@ class OnlineRepo {
   ///    静态解析无法支持 —— 返回空列表，由 UI 明确提示（不静默失败）。
   ///
   /// 「标题::地址」也兼容 `标题,地址`；无标题时取 URL 末段。
+  /// 书源脚本里的「无条件死循环」特征。
+  ///
+  /// 例：明月中文 的 searchUrl 是
+  /// ```
+  /// while(1){ try{ url = java.ajax('http://...').match(...)[1]; break; }
+  ///           catch(e){ java.log(e) } }
+  /// ```
+  /// 站点挂掉时这个循环永远不会退出。JS 在 UI isolate 上同步执行，
+  /// Dart 的 Future.timeout 根本打断不了它 —— 整个 App 直接 ANR。
+  /// 内置库里目前命中 3 个源，导入的书源也可能有，这里统一兜住。
+  static final RegExp _deathLoopPattern = RegExp(
+    r'while\s*\(\s*(1|true)\s*\)|for\s*\(\s*;\s*;\s*\)',
+    caseSensitive: false,
+  );
+
+  static bool hasDeathLoop(String? script) =>
+      script != null && _deathLoopPattern.hasMatch(script);
+
+  /// 搜索链路里是否会执行 JS。
+  ///
+  /// 命中任意一处就会走 QuickJS：searchUrl 模板、ruleSearch 的每个字段。
+  /// QuickJS 的 `JS_Eval` 是同步调用，没有超时也无法中断（native 层只暴露了
+  /// JS_SetInterruptHandler，Dart 插件没给出 JSRuntime 指针）。实测 ANR 堆栈
+  /// 就停在 `JS_EvalThis2`/`JS_Eval` —— 一个跑不完的脚本就能把整个 App 拖死。
+  static bool hasJsInSearchPath(BookSource source) {
+    bool marked(String? value) {
+      if (value == null || value.isEmpty) return false;
+      if (value.contains('@js') || value.contains('<js>')) return true;
+      // {{java.ajax(...)}} / {{source.getKey()}} 这类内联表达式同样要跑 JS，
+      // 但字符串里没有 @js 标记，只靠前缀判断会漏掉（实测 419 个源）。
+      return RegExp(r'\{\{[^}]*\b(java|source|cookie)\.').hasMatch(value);
+    }
+
+    if (marked(source.searchUrl)) return true;
+    final rule = source.searchRule;
+    if (rule == null) return false;
+    try {
+      for (final value in rule.toJson().values) {
+        if (value is String && marked(value)) return true;
+      }
+    } catch (_) {
+      // 规则序列化失败时按「不含 JS」处理
+    }
+    return false;
+  }
+
+  static final Map<String, bool> _unsafeSourceCache = {};
+
+  /// 整个书源（含所有规则）是否含无条件死循环脚本。
+  /// 结果按「书源地址 + 更新时间」缓存，避免每次搜索都重新扫一遍 JSON。
+  static bool isUnsafeSource(BookSource source) {
+    final key = '${source.bookSourceUrl}|${source.lastUpdateTime}';
+    final cached = _unsafeSourceCache[key];
+    if (cached != null) return cached;
+    bool unsafe;
+    try {
+      // 只检查「搜索链路真正会执行」的脚本字段：
+      // searchUrl + searchRule 的各个规则。详情页/目录页规则不在搜索时执行，
+      // 不能因为那边有循环就误伤一个好源。
+      final probe = StringBuffer(source.searchUrl ?? '');
+      final rule = source.searchRule;
+      if (rule != null) probe.write(jsonEncode(rule.toJson()));
+      unsafe = hasDeathLoop(probe.toString());
+    } catch (_) {
+      unsafe = false;
+    }
+    if (_unsafeSourceCache.length > 8000) _unsafeSourceCache.clear();
+    _unsafeSourceCache[key] = unsafe;
+    return unsafe;
+  }
+
+  /// 单个书源的分类解析缓存。
+  ///
+  /// 发现页每次进入都要枚举 6000+ 条书源，其中 JSON 数组与 @js 的
+  /// exploreUrl 解析很贵（JS 还要起解释器）。书源不变时结果必然一样，
+  /// 所以按「书源地址 + exploreUrl 内容」做一层 LRU 缓存。
+  static final Map<String, List<ExploreCategory>> _exploreCache = {};
+  static const int _exploreCacheLimit = 8000;
+
+  static void clearExploreCategoryCache() => _exploreCache.clear();
+
   static List<ExploreCategory> parseExploreCategories(BookSource source) {
     final raw = source.exploreUrl?.trim();
     if (raw == null || raw.isEmpty) return const [];
+    // 同 searchUrl：发现页脚本里的死循环同样会卡死 UI。
+    if (hasDeathLoop(raw)) return const [];
+    final cacheKey = '${source.bookSourceUrl}|${raw.length}|${raw.hashCode}';
+    final cached = _exploreCache[cacheKey];
+    if (cached != null) return cached;
+    final parsed = _parseExploreCategoriesUncached(source, raw);
+    if (_exploreCache.length >= _exploreCacheLimit) {
+      _exploreCache.remove(_exploreCache.keys.first);
+    }
+    _exploreCache[cacheKey] = parsed;
+    return parsed;
+  }
 
+  static List<ExploreCategory> _parseExploreCategoriesUncached(
+    BookSource source,
+    String raw,
+  ) {
     // JS 脚本：使用 LegadoJsEngine 动态生成分类（JSON 数组或行格式）
     if (LegadoJsEngine.containsJs(raw)) {
       final rendered = AnalyzeRule(
@@ -556,7 +666,7 @@ class OnlineRepo {
     int page = 1,
   }) async {
     final url = _renderExploreUrl(category.url, source.bookSourceUrl, page);
-    final headers = _mergeHeaders(source, const {});
+    final headers = _mergeHeaders(source, const {}, targetUrl: url);
     await _gateFor(source).waitSlot();
     final resp = await _client.get(
       url,
@@ -746,28 +856,82 @@ class OnlineRepo {
   }
 
   /// 所有支持发现页的书源（按名称排序），供发现页顶部选择。
-  List<BookSource> exploreCapableSources() {
+  int _exploreScanRevision = -1;
+  List<BookSource>? _exploreScanList;
+  ({int capable, int total, int jsOnly})? _exploreScanStats;
+
+  /// 真正能参与「搜索」的书源。
+  ///
+  /// 排除三类注定失败、只会刷屏的源：
+  /// 1. 没有 searchUrl 的——它们是「仅发现」源，本来就不提供搜索接口；
+  /// 2. 脚本含无条件死循环的——会直接卡死 UI；
+  /// 3. 相对地址且书源地址本身没有 scheme 的——拼不出绝对地址。
+  ///
+  /// 内置库里第 1 类约 200 个，之前全部计入「搜索失败」，属于误报。
+  List<BookSource> searchableSources({bool includeJsSources = false}) {
     final out = <BookSource>[];
-    for (final s in store.enabled) {
-      if (parseExploreCategories(s).isNotEmpty) out.add(s);
+    for (final source in store.enabled) {
+      final url = source.searchUrl?.trim() ?? '';
+      if (url.isEmpty) continue;
+      final usesJs = hasJsInSearchPath(source);
+      // JS 源默认全部排除：QuickJS 的 eval 是同步且不可中断的，
+      // 一个跑不完的脚本就会让 UI 线程彻底卡死（已多次实测 ANR）。
+      if (usesJs && !includeJsSources) continue;
+      if (isUnsafeSource(source)) continue;
+      final base = source.bookSourceUrl.trim();
+      if (!usesJs && !url.startsWith('http') && !base.startsWith('http')) {
+        continue;
+      }
+      out.add(source);
     }
-    out.sort((a, b) => a.bookSourceName.compareTo(b.bookSourceName));
     return out;
   }
 
-  /// 统计：支持发现页的源数 / 启用总数 / JS 脚本源数（UI 提示用）。
-  ({int capable, int total, int jsOnly}) exploreStats() {
+  /// 扫描一次启用书源，同时得到「可用源列表」与「统计」。
+  ///
+  /// 两者原本各遍历一遍（6000+ 条 × 2），且每次进入发现页都会重算，
+  /// 是切换底栏卡顿的主因。这里合并成一次遍历并按 SourceStore.revision
+  /// 缓存，只有书源真的变了才重扫。
+  void _ensureExploreScan({bool force = false}) {
+    final revision = store.revision;
+    if (!force &&
+        _exploreScanRevision == revision &&
+        _exploreScanList != null &&
+        _exploreScanStats != null) {
+      return;
+    }
+    final list = <BookSource>[];
     var capable = 0;
     var jsOnly = 0;
     final enabled = store.enabled;
     for (final s in enabled) {
       if (parseExploreCategories(s).isNotEmpty) {
+        list.add(s);
         capable++;
       } else if (hasJsExplore(s)) {
         jsOnly++;
       }
     }
-    return (capable: capable, total: enabled.length, jsOnly: jsOnly);
+    list.sort((a, b) => a.bookSourceName.compareTo(b.bookSourceName));
+    _exploreScanList = list;
+    _exploreScanStats = (
+      capable: capable,
+      total: enabled.length,
+      jsOnly: jsOnly,
+    );
+    _exploreScanRevision = revision;
+  }
+
+  List<BookSource> exploreCapableSources({bool force = false}) {
+    _ensureExploreScan(force: force);
+    return _exploreScanList ?? const [];
+  }
+
+  /// 统计：支持发现页的源数 / 启用总数 / JS 脚本源数（UI 提示用）。
+  ({int capable, int total, int jsOnly}) exploreStats({bool force = false}) {
+    _ensureExploreScan(force: force);
+    return _exploreScanStats ??
+        (capable: 0, total: store.enabled.length, jsOnly: 0);
   }
 
   /// 汇总所有启用书源的发现分类（同名合并，保留出现顺序）。
@@ -821,8 +985,9 @@ class OnlineRepo {
   /// 合并请求头（源的 header JSON 字符串 + 请求选项里的 headers）。
   Map<String, String> _mergeHeaders(
     BookSource source,
-    Map<String, dynamic> options,
-  ) {
+    Map<String, dynamic> options, {
+    String? targetUrl,
+  }) {
     final out = <String, String>{};
     final raw = source.header;
     if (raw != null && raw.trim().isNotEmpty) {
@@ -839,6 +1004,75 @@ class OnlineRepo {
     if (opts is Map) {
       opts.forEach((k, v) => out[k.toString()] = v.toString());
     }
+    _applyBrowserHeaderDefaults(out, source, targetUrl);
+    // 兜底：HTTP 头只能是 ASCII，任何带中文/换行的键值一律丢掉，
+    // 否则 dart:io 会抛 "Invalid HTTP header field value" 让整个源失败。
+    out.removeWhere(
+      (k, v) =>
+          !_asciiHeaderValue.hasMatch(k) || !_asciiHeaderValue.hasMatch(v),
+    );
     return out;
+  }
+
+  /// 补一批浏览器默认请求头。
+  ///
+  /// 大量书源返回 403，是因为站点的 CDN/Cloudflare 只认「像浏览器」的请求：
+  /// 只有 UA 没有 Accept / Accept-Language 会被判成脚本直接拒绝。
+  ///
+  /// Referer / Origin 只在「目标地址与书源同站」时补——跨站 API 多带了
+  /// Origin 反而会被 CORS 逻辑拒掉，所以宁可不补。
+  void _applyBrowserHeaderDefaults(
+    Map<String, String> headers,
+    BookSource source,
+    String? targetUrl,
+  ) {
+    bool has(String key) => headers.keys.any((k) => k.toLowerCase() == key);
+
+    void putIfAbsent(String key, String value) {
+      if (!has(key)) headers[key] = value;
+    }
+
+    putIfAbsent(
+      'Accept',
+      'text/html,application/xhtml+xml,application/xml;q=0.9,'
+          'image/avif,image/webp,image/apng,*/*;q=0.8',
+    );
+    putIfAbsent('Accept-Language', 'zh-CN,zh;q=0.9,en;q=0.8');
+    putIfAbsent('Cache-Control', 'no-cache');
+
+    final base = source.bookSourceUrl.trim();
+    final baseUri = base.startsWith('http') ? Uri.tryParse(base) : null;
+    final targetUri = targetUrl == null ? null : Uri.tryParse(targetUrl);
+    final sameHost =
+        baseUri != null &&
+        targetUri != null &&
+        baseUri.host.isNotEmpty &&
+        baseUri.host == targetUri.host;
+    if (!sameHost) return;
+
+    // 书源地址经常带中文备注（如 https://api.jmldsc.com##@曦灵），
+    // 直接当 Referer 会让 dart:io 抛 "Invalid HTTP header field value"。
+    // 这里只取 scheme://host[:port]，并且强制 ASCII。
+    final origin = _asciiOrigin(baseUri);
+    if (origin != null) {
+      putIfAbsent('Referer', '$origin/');
+      putIfAbsent('Origin', origin);
+    }
+    putIfAbsent('Sec-Fetch-Dest', 'document');
+    putIfAbsent('Sec-Fetch-Mode', 'navigate');
+    putIfAbsent('Sec-Fetch-Site', 'same-origin');
+    putIfAbsent('Upgrade-Insecure-Requests', '1');
+  }
+
+  static final RegExp _asciiHeaderValue = RegExp(r'^[\x20-\x7E]*$');
+
+  /// 从书源地址里取出可安全放进 HTTP 头的 origin。
+  static String? _asciiOrigin(Uri uri) {
+    if (!uri.hasScheme || uri.host.isEmpty) return null;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') return null;
+    final port = uri.hasPort ? ':${uri.port}' : '';
+    final value = '$scheme://${uri.host}$port';
+    return _asciiHeaderValue.hasMatch(value) ? value : null;
   }
 }

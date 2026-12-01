@@ -34,10 +34,14 @@ class StoragePermissionPage extends StatelessWidget {
             child: Column(
               children: [
                 const Spacer(),
-                Icon(
-                  Icons.folder_open_rounded,
-                  size: 72,
-                  color: isDark ? Colors.white70 : Colors.black54,
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Image.asset(
+                    'assets/images/app_logo.png',
+                    width: 96,
+                    height: 96,
+                    fit: BoxFit.cover,
+                  ),
                 ),
                 const SizedBox(height: 20),
                 Text(
@@ -127,8 +131,8 @@ class _Step extends StatelessWidget {
           width: 22,
           height: 22,
           alignment: Alignment.center,
-          decoration: const BoxDecoration(
-            color: Color(0xFFFFB7C5),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primary,
             shape: BoxShape.circle,
           ),
           child: Text(

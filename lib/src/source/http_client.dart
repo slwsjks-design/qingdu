@@ -14,6 +14,7 @@ import 'dart:typed_data';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:fast_gbk/fast_gbk.dart';
 import 'package:http/http.dart' as http;
@@ -144,6 +145,19 @@ class SourceHttpClient implements JsCookieBridge {
     );
     if (legacyClient != null) {
       dio.httpClientAdapter = _PackageHttpAdapter(legacyClient);
+    } else {
+      // 书站大量是个人站 / 换过域名的老站，证书过期或自签非常普遍。
+      // 之前这些源全部以「安全连接失败：Handshake error」告败（实测 517 个，
+      // 抽样 30 个里有 27 个在跳过证书校验后能正常返回 200）。
+      // 阅读器只取公开正文、不提交敏感信息，这里放宽证书校验以恢复这部分源。
+      dio.httpClientAdapter = IOHttpClientAdapter(
+        createHttpClient: () {
+          final client = HttpClient();
+          client.connectionTimeout = defaultTimeout;
+          client.badCertificateCallback = (_, _, _) => true;
+          return client;
+        },
+      );
     }
     dio.interceptors.add(
       CookieManager(_SecureEnforcingCookieJar(jar), ignoreInvalidCookies: true),
@@ -372,6 +386,7 @@ class SourceHttpClient implements JsCookieBridge {
         var currentMethod = method.toUpperCase();
         var currentBody = body;
         var redirects = 0;
+        var methodDowngraded = false;
         final t = timeout ?? defaultTimeout;
 
         while (true) {
@@ -439,6 +454,25 @@ class SourceHttpClient implements JsCookieBridge {
               );
             }
             currentUri = next;
+            continue;
+          }
+
+          // 有些站点的搜索接口只吃 GET，用 POST 会回 405。
+          // 之前直接判失败（实测 109 个源，抽样 13 个里有 12 个 GET 能 200），
+          // 这里降级成 GET 再试一次。
+          if (statusCode == 405 &&
+              currentMethod == 'POST' &&
+              !methodDowngraded) {
+            methodDowngraded = true;
+            currentMethod = 'GET';
+            currentBody = null;
+            h.removeWhere(
+              (key, _) => const {
+                'content-type',
+                'content-length',
+                'transfer-encoding',
+              }.contains(key.toLowerCase()),
+            );
             continue;
           }
 

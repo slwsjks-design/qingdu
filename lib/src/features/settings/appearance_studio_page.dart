@@ -244,7 +244,7 @@ class AppearanceStudioPage extends StatelessWidget {
                             _toggleRow(
                               context,
                               title: '案头丝绸书签与藏书印',
-                              subtitle: '「继续阅读」卡片展示垂坠书签带与可盖章「桜読蔵書」印',
+                              subtitle: '「继续阅读」卡片展示垂坠书签带与可盖章「轻读藏书」印',
                               value: prefs.silkBookmarkAndStamp,
                               onChanged: prefs.setSilkBookmarkAndStamp,
                             ),

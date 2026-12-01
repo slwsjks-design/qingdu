@@ -1,4 +1,6 @@
 // 在线搜索：一次输入，多源并发搜索；同书多源自动合并展示，详情页可切换来源。
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../data/book_store.dart';
@@ -55,6 +57,14 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
   bool _searching = false;
   int _searchSeq = 0;
 
+  /// 每完成一个书源就 setState 一次，6529 个源就是 6529 次整页重建
+  /// （每次还要重新合并 + 重建全部结果卡片），实测会直接卡死闪退。
+  /// 这里把结果先攒在内存里，最多 400ms 刷一次 UI。
+  Timer? _flushTimer;
+  List<_MergedBook>? _mergedCache;
+  int _doneCount = 0;
+  int _rawCount = 0;
+
   /// 当前搜索关键词（用于结果相关性排序）。
   String _keyword = '';
 
@@ -73,30 +83,31 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
 
   @override
   void dispose() {
+    _flushTimer?.cancel();
     _repo?.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  void _scheduleFlush() {
+    if (_flushTimer != null) return;
+    _flushTimer = Timer(const Duration(milliseconds: 400), () {
+      _flushTimer = null;
+      if (!mounted) return;
+      setState(() {});
+    });
   }
 
   Future<void> _start() async {
     final key = _controller.text.trim();
     if (key.isEmpty || _searching) return;
 
-    final enabled = widget.store.enabled;
-    if (enabled.isEmpty) {
+    if (widget.store.enabled.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('还没有启用的书源，请先在「设置 → 书源管理」导入')),
       );
       return;
     }
-
-    final seq = ++_searchSeq;
-    setState(() {
-      _searching = true;
-      _active = enabled;
-      _keyword = key;
-      _results.clear();
-    });
 
     _repo?.dispose();
     final repo = _repo = OnlineRepo(
@@ -104,14 +115,48 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
       concurrency: widget.prefs.searchConcurrency,
       perSourceTimeout: Duration(seconds: widget.prefs.searchTimeout),
     );
+    // 只搜「真正能搜」的源：没有 searchUrl 的仅发现源、死循环脚本源、
+    // 拼不出绝对地址的源全部排除，避免它们把「搜索失败」刷到几百个。
+    final targets = repo.searchableSources(
+      includeJsSources: widget.prefs.searchIncludeJsSources,
+    );
+    if (targets.isEmpty) {
+      _repo = null;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('启用的书源都没有搜索地址，无法搜索')));
+      return;
+    }
+
+    debugPrint(
+      '[search] targets=${targets.length} enabled=${widget.store.enabled.length}',
+    );
+    final seq = ++_searchSeq;
+    setState(() {
+      _searching = true;
+      _active = targets;
+      _keyword = key;
+      _results.clear();
+      _mergedCache = null;
+      _doneCount = 0;
+      _rawCount = 0;
+    });
+
     await repo.searchAll(
       key,
+      sources: targets,
       onSourceDone: (r) {
         if (!mounted || seq != _searchSeq) return;
-        setState(() => _results[r.source.bookSourceUrl] = r);
+        _results[r.source.bookSourceUrl] = r;
+        _doneCount++;
+        _rawCount += r.books.length;
+        _mergedCache = null;
+        _scheduleFlush();
       },
     );
     if (!mounted || seq != _searchSeq) return;
+    _flushTimer?.cancel();
+    _flushTimer = null;
     setState(() => _searching = false);
   }
 
@@ -125,6 +170,10 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text('并发书源数：${widget.prefs.searchConcurrency}'),
+              const Text(
+                '4 = 最稳，6 = 均衡（推荐），8 以上更快但更容易卡顿',
+                style: TextStyle(fontSize: 11),
+              ),
               Slider(
                 value: widget.prefs.searchConcurrency.toDouble(),
                 min: 1,
@@ -137,7 +186,28 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
                   ),
                 ),
               ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                value: widget.prefs.searchIncludeJsSources,
+                onChanged: (v) {
+                  widget.prefs.setSearchIncludeJsSources(v);
+                  update(() {});
+                },
+                title: const Text(
+                  '包含 @js 脚本书源',
+                  style: TextStyle(fontSize: 13.5),
+                ),
+                subtitle: const Text(
+                  '建议保持关闭。开启后会多搜约 1900 个 JS 源，但个别脚本会让界面卡死。',
+                  style: TextStyle(fontSize: 11, height: 1.5),
+                ),
+              ),
               Text('单源限时：${widget.prefs.searchTimeout} 秒'),
+              const Text(
+                '越小搜得越快（慢站直接判超时），越大越容易搜到慢站的书',
+                style: TextStyle(fontSize: 11),
+              ),
               Slider(
                 value: widget.prefs.searchTimeout.toDouble(),
                 min: 5,
@@ -233,6 +303,8 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
               icon: const Icon(Icons.stop_circle_outlined),
               onPressed: () {
                 _searchSeq++;
+                _flushTimer?.cancel();
+                _flushTimer = null;
                 _repo?.dispose();
                 _repo = null;
                 setState(() => _searching = false);
@@ -272,43 +344,72 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
       );
     }
     final scheme = Theme.of(context).colorScheme;
-    final merged = _merged();
-    var rawCount = 0;
-    var doneCount = 0;
+    final merged = _mergedCache ??= _merged();
     final failures = <SourceSearchResult>[];
+    final seenFailureUrls = <String>{};
     for (final s in _active) {
       final r = _results[s.bookSourceUrl];
-      if (r == null) continue;
-      doneCount++;
-      rawCount += r.books.length;
-      if (!r.ok) failures.add(r);
+      // 同一个 bookSourceUrl 在库里可能重复出现（实测有 15 组），按 URL 去重，
+      // 否则弹窗里会出现同名同错的重复行。
+      if (r != null && !r.ok && seenFailureUrls.add(s.bookSourceUrl)) {
+        failures.add(r);
+      }
     }
 
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 40),
-      children: [
+    // 头部固定几项，结果条用 ListView.builder 惰性构建：
+    // 结果可能上千本，一次性建树会直接卡死。
+    final headers = <Widget>[
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+        child: Text(
+          _searching
+              ? '已完成 $_doneCount / ${_active.length} 个书源 · 已找到 ${merged.length} 本'
+              : '搜索完成：${merged.length} 本（原始 $_rawCount 条 · $_doneCount 个书源）',
+          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+        ),
+      ),
+      if (failures.isNotEmpty) _failuresNotice(context, failures),
+      if (!_searching && merged.isEmpty && _doneCount == _active.length)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+          padding: const EdgeInsets.fromLTRB(20, 26, 20, 10),
           child: Text(
-            _searching
-                ? '已完成 $doneCount / ${_active.length} 个书源 · 已找到 ${merged.length} 本'
-                : '搜索完成：${merged.length} 本（原始 $rawCount 条 · $doneCount 个书源）',
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            '没有找到结果',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
           ),
         ),
-        if (failures.isNotEmpty) _failuresNotice(context, failures),
-        if (!_searching && merged.isEmpty && doneCount == _active.length)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 26, 20, 10),
-            child: Text(
-              '没有找到结果',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-            ),
-          ),
-        for (final m in merged) _mergedTile(context, m),
-      ],
+    ];
+
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 40),
+      itemCount: headers.length + merged.length,
+      itemBuilder: (context, index) {
+        if (index < headers.length) return headers[index];
+        return _mergedTile(context, merged[index - headers.length]);
+      },
     );
+  }
+
+  /// 把错误串归到「用户能理解」的几类，避免 40 种原始报错刷屏。
+  static String _failureCategory(String? error) {
+    final e = error ?? '';
+    if (e.contains('死循环')) return '脚本死循环（已自动跳过）';
+    if (e.contains('未配置搜索地址')) return '仅发现源（本来不提供搜索）';
+    if (e.contains('无效的地址')) return '书源地址或规则错误';
+    if (e.contains('403')) return '站点反爬拦截（403）';
+    if (e.contains('404')) return '页面不存在（404）';
+    if (e.contains('405')) return '接口不接受该请求方式（405）';
+    if (e.contains('451')) return '站点被地区屏蔽（451）';
+    if (e.contains('429')) return '请求过于频繁（429）';
+    if (e.contains('安全连接') || e.contains('Handshake')) {
+      return '证书或加密握手失败';
+    }
+    if (e.contains('Connection refused')) return '站点已关闭（连接被拒）';
+    if (e.contains('超时') || e.contains('timed out')) return '请求超时';
+    if (e.contains('连接被对方中断') || e.contains('Connection')) {
+      return '网络中断';
+    }
+    return '其它错误';
   }
 
   Widget _failuresNotice(
@@ -316,42 +417,74 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
     List<SourceSearchResult> failures,
   ) {
     final scheme = Theme.of(context).colorScheme;
+    final grouped = <String, List<SourceSearchResult>>{};
+    for (final f in failures) {
+      grouped.putIfAbsent(_failureCategory(f.error), () => []).add(f);
+    }
+    final categories = grouped.keys.toList()
+      ..sort((a, b) => grouped[b]!.length.compareTo(grouped[a]!.length));
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
       child: Material(
-        color: scheme.errorContainer.withValues(alpha: .5),
+        color: scheme.surfaceContainerHighest.withValues(alpha: .5),
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
           onTap: () => showDialog<void>(
             context: context,
             builder: (ctx) => AlertDialog(
-              title: const Text('书源错误'),
-              content: SingleChildScrollView(
-                child: Text(
-                  failures
-                      .map((r) => '${r.source.bookSourceName}：${r.error}')
-                      .join('\n\n'),
-                  style: const TextStyle(fontSize: 12.5, height: 1.6),
+              title: const Text('未能返回结果的书源'),
+              content: SizedBox(
+                width: double.maxFinite,
+                height: 420,
+                // 分组 + 折叠 + 惰性构建：上千条失败一次性铺开会直接卡住弹窗。
+                child: ListView.builder(
+                  itemCount: categories.length,
+                  itemBuilder: (ctx, i) {
+                    final category = categories[i];
+                    final list = grouped[category]!;
+                    final shown = list.length > 20 ? list.sublist(0, 20) : list;
+                    return ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: Text(
+                        '$category · ${list.length} 个',
+                        style: const TextStyle(fontSize: 13.5),
+                      ),
+                      childrenPadding: const EdgeInsets.only(bottom: 8),
+                      children: [
+                        for (final f in shown)
+                          ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              f.source.bookSourceName,
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                            subtitle: Text(
+                              f.error ?? '',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 10.5),
+                            ),
+                          ),
+                        if (list.length > shown.length)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              '还有 ${list.length - shown.length} 个同类书源…',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
               ),
               actions: [
-                IconButton(
-                  tooltip: '搜索设置',
-                  icon: const Icon(Icons.tune),
-                  onPressed: _searching ? null : _searchOptions,
-                ),
-                if (_searching)
-                  IconButton(
-                    tooltip: '停止搜索',
-                    icon: const Icon(Icons.stop_circle_outlined),
-                    onPressed: () {
-                      _searchSeq++;
-                      _repo?.dispose();
-                      _repo = null;
-                      setState(() => _searching = false);
-                    },
-                  ),
                 TextButton(
                   onPressed: () => Navigator.pop(ctx),
                   child: const Text('知道了'),
@@ -364,15 +497,18 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
             child: Row(
               children: [
                 Icon(
-                  Icons.error_outline_rounded,
+                  Icons.info_outline_rounded,
                   size: 15,
-                  color: scheme.error,
+                  color: scheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '${failures.length} 个书源搜索失败（点击查看）',
-                    style: TextStyle(fontSize: 12, color: scheme.error),
+                    '${failures.length} 个书源未返回结果（多为站点限制或已失效，点击看分类）',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ],

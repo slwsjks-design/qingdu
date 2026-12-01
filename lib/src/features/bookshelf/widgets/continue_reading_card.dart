@@ -11,7 +11,7 @@ import 'shelf_plank.dart';
 
 /// 书架顶部「案头在读」聚焦卡片：
 /// - 3D 书脊与纸页厚度框；
-/// - 可选垂坠丝绸书签带 + 可点击盖章的朱红「桜読蔵書」印章；
+/// - 可选垂坠丝绸书签带 + 可点击盖章的朱红「轻读藏书」印章；
 /// - 适配 4 套视觉风格预设。
 class ContinueReadingCard extends StatefulWidget {
   const ContinueReadingCard({
@@ -400,7 +400,7 @@ class _ContinueReadingCardState extends State<ContinueReadingCard>
                 ),
               ),
 
-            // 朱红「桜読蔵書」盖章落印动效
+            // 朱红「轻读藏书」盖章落印动效
             if (widget.silkBookmarkAndStamp && _stamped)
               Positioned(
                 right: 60,
@@ -435,7 +435,7 @@ class _ContinueReadingCardState extends State<ContinueReadingCard>
                         borderRadius: BorderRadius.circular(3),
                       ),
                       child: const Text(
-                        '桜読\n蔵書',
+                        '轻读\n藏书',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: Color(0xFFC93B4B),

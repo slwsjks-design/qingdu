@@ -28,7 +28,6 @@ import 'legado_import_page.dart';
 import 'reader/reader_page.dart';
 import 'source/source_manager_page.dart';
 import 'stats_page.dart';
-import 'widgets/pet_overlay.dart';
 
 /// 设置 2.5 主控台（清爽分组枢纽 + AI伴读名片 + 全风格联动）。
 ///
@@ -104,7 +103,6 @@ class _SettingsPageState extends State<SettingsPage> {
         final scheme = Theme.of(context).colorScheme;
         final isDark = Theme.of(context).brightness == Brightness.dark;
         final preset = widget.prefs.visualStyle;
-        final pet = PetStore.shared;
         final bookmarks = BookmarkStore.shared;
 
         final topTint = switch (preset) {
@@ -430,139 +428,6 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
-        );
-      },
-    );
-  }
-
-  Future<void> _showPetControlsSheet(BuildContext context) async {
-    final pet = PetStore.shared;
-    final sakura = context.sakura;
-    final scheme = Theme.of(context).colorScheme;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: sakura.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetCtx) {
-        return AnimatedBuilder(
-          animation: Listenable.merge([widget.prefs, ?pet]),
-          builder: (sheetCtx, _) {
-            return SafeArea(
-              top: false,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.85,
-                ),
-                child: SingleChildScrollView(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 48,
-                              height: 48,
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                color: sakura.accentSoft,
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Image.asset(
-                                'assets/images/pet_read.png',
-                                fit: BoxFit.contain,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'AI与',
-                                    style: Theme.of(sheetCtx)
-                                        .textTheme
-                                        .titleMedium
-                                        ?.copyWith(fontWeight: FontWeight.w700),
-                                  ),
-                                  Text(
-                                    pet == null
-                                        ? '原版立绘伴读设定'
-                                        : 'Lv.${pet.level} ${pet.levelName} · 好感度 ${pet.affinity}',
-                                    style: Theme.of(sheetCtx)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(color: sakura.inkSecondary),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (pet != null)
-                              FilledButton.tonal(
-                                onPressed: () {
-                                  Navigator.of(sheetCtx).pop();
-                                  showPetPanel(context, pet);
-                                },
-                                child: const Text('互动面板'),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        if (pet != null) ...[
-                          SwitchListTile.adaptive(
-                            contentPadding: EdgeInsets.zero,
-                            activeTrackColor: scheme.primary,
-                            title: const Text('启用桌面AI'),
-                            subtitle: const Text('在书架与各页面边缘贴靠陪伴'),
-                            value: pet.enabled,
-                            onChanged: pet.setEnabled,
-                          ),
-                          SwitchListTile.adaptive(
-                            contentPadding: EdgeInsets.zero,
-                            activeTrackColor: scheme.primary,
-                            title: const Text('阅读器内伴读'),
-                            subtitle: const Text('看书时记录时长并适时陪伴'),
-                            value: pet.showPetInReader,
-                            onChanged: pet.setShowPetInReader,
-                          ),
-                          SwitchListTile.adaptive(
-                            contentPadding: EdgeInsets.zero,
-                            activeTrackColor: scheme.primary,
-                            title: const Text('呼吸与拖拽微动效'),
-                            subtitle: const Text('关闭后保持静态展示以节省电量'),
-                            value: pet.motionEnabled,
-                            onChanged: pet.setMotionEnabled,
-                          ),
-                          SwitchListTile.adaptive(
-                            contentPadding: EdgeInsets.zero,
-                            activeTrackColor: scheme.primary,
-                            title: const Text('静默模式'),
-                            subtitle: const Text('暂停主动冒泡气泡提醒'),
-                            value: pet.quiet,
-                            onChanged: pet.setQuiet,
-                          ),
-                        ],
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          activeTrackColor: scheme.primary,
-                          title: const Text('启动开屏动画'),
-                          subtitle: const Text('保留原版启动画卷'),
-                          value: widget.prefs.showSplashAnimation,
-                          onChanged: widget.prefs.setShowSplashAnimation,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
         );
       },
     );

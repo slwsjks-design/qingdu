@@ -1,9 +1,6 @@
 import 'data/persistence.dart';
 
 import 'package:flutter/material.dart';
-
-import 'data/pet_guide.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/database/sakura_database.dart';
@@ -16,10 +13,8 @@ import 'source/source_store.dart';
 import 'source/webview_engine.dart';
 import 'theme/app_theme.dart';
 import 'ui/agreement_gate.dart';
-import 'ui/ai_chat_page.dart' show kAiChatActive;
 import 'ui/home_page.dart';
 import 'ui/splash_gate.dart';
-import 'ui/widgets/gyro_halo_overlay.dart';
 import 'ui/widgets/pet_guide_overlay.dart';
 import 'ui/widgets/pet_overlay.dart';
 

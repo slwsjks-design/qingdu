@@ -213,10 +213,11 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     _saveTimer?.cancel();
     _readTimer?.cancel();
     _settleReading();
-    // 退出阅读器时停止朗读，避免后台继续播报
+    // 退出阅读器时无条件清理朗读回调：异步挂载的回调可能落在已 dispose 的
+    // State 上，导致退出瞬间闪退。
+    _tts.onParagraph = null;
+    _tts.onFinished = null;
     if (_tts.speaking || _ttsActive) {
-      _tts.onParagraph = null;
-      _tts.onFinished = null;
       unawaited(_tts.stop());
     }
     _xrayRev.dispose();
@@ -285,11 +286,21 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     }
   }
 
+  bool _prefsRebuildScheduled = false;
+
+  /// 阅读设置变化：同步系统状态，并把重建合并到下一帧，避免一次预设改动
+  /// 触发多轮同步 setState / 重排。
   void _onPrefsChanged() {
     if (!mounted) return;
     _syncKeepAwake();
     _syncVolumeKeys();
-    setState(() {});
+    if (_prefsRebuildScheduled) return;
+    _prefsRebuildScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _prefsRebuildScheduled = false;
+      if (!mounted) return;
+      setState(() {});
+    });
   }
 
   /// 音量键翻页开关变化时，同步给原生层（避免无谓地拦截音量键）。
@@ -412,10 +423,33 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     return readImageSizeFromFile('$dir/$imageName');
   }
 
+  /// 段首缩进归一：把每行行首的全角/半角空白统一重写成固定两格。
+  ///
+  /// 旧实现只给「完全没有缩进」的行补两格；源文本自带一个全角空格的行会被
+  /// 原样保留，看起来只有一格。这里先剥掉行首空白再统一补两格。
+  static String _normalizeParagraphIndent(String text, {int cells = 2}) {
+    final prefix = '　' * cells;
+    final lines = text.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      if (line.trim().isEmpty) continue;
+      // EPUB 图片标记 / ［插图］占位 / [^1] 引用行保持原样
+      if (line.startsWith('［') ||
+          line.startsWith(EpubParser.imageMarkerPrefix) ||
+          line.startsWith('[^')) {
+        continue;
+      }
+      final body = line.replaceFirst(RegExp(r'^[　\s]+'), '');
+      if (body.isEmpty) continue;
+      lines[i] = '$prefix$body';
+    }
+    return lines.join('\n');
+  }
+
   String _processText(int chapterIndex, String raw) {
     final purifier = widget.textPurifier ?? ReaderPage.defaultTextPurifier;
     final key =
-        '${chapterIndex}_${widget.prefs.paragraphIndent}_${purifier.hashCode}';
+        '${chapterIndex}_${widget.prefs.paragraphIndent}_${purifier.hashCode}_indent2';
     final cached = _cache.getProcessedText(key);
     if (cached != null) return cached;
     var text = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
@@ -427,18 +461,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       );
     }
     if (widget.prefs.paragraphIndent) {
-      final lines = text.split('\n');
-      for (var i = 0; i < lines.length; i++) {
-        final line = lines[i];
-        if (line.trim().isEmpty) continue;
-        if (line.startsWith('　') ||
-            line.startsWith('［') ||
-            line.startsWith(EpubParser.imageMarkerPrefix)) {
-          continue;
-        }
-        lines[i] = '　　$line';
-      }
-      text = lines.join('\n');
+      text = _normalizeParagraphIndent(text);
     }
     // 章节标题：在线阅读的正文容器不含标题、部分 EPUB 也不含 →
     // 正文开头若找不到标题，就在文首补一行（纯图片章节不补，免得遮挡插图/封面）。
@@ -962,9 +985,12 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     if (book == null || index < 0 || index >= book.chapterCount) return;
     if (widget.prefs.pageMode == PageTurnMode.scroll) return;
     if (_viewport.width <= 0) return;
+    // 记录本次预加载所属的分页世代：排版变化后旧任务直接作废，
+    // 避免旧版式结果写回缓存并触发整章页流重建。
+    final gen = _paginateGen;
     // 稍作等待，避免与当前章节的首次渲染/分页抢时间
     await Future<void>.delayed(const Duration(milliseconds: 400));
-    if (!mounted) return;
+    if (!mounted || gen != _paginateGen) return;
     _content ??= createBookContent(book, widget.store);
     var raw = _cache.getRawText(index);
     if (raw == null) {
@@ -989,7 +1015,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       );
       final pages = <PageSlice>[];
       var offset = 0;
-      while (offset < text.length && mounted) {
+      while (offset < text.length && mounted && gen == _paginateGen) {
         final slice = session.nextPage(text, offset);
         pages.add(slice);
         final end = slice.end <= offset ? offset + 1 : slice.end;
@@ -998,7 +1024,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
         await Future<void>.delayed(Duration.zero);
       }
       session.dispose();
-      if (!mounted) return;
+      if (!mounted || gen != _paginateGen) return;
       _cache.putPages(sig, pages);
       // 相邻章就绪：并入连页流（翻越章界可以连续进行）
       if (index == _chapterIndex + 1 || index == _chapterIndex - 1) {

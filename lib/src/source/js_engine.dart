@@ -8,6 +8,7 @@
 //   `java.*` / `source.*` / `cookie.*` / `console.log`。
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fast_gbk/fast_gbk.dart';
@@ -467,6 +468,8 @@ class LegadoJsEngine {
       case 'getElements':
         final rawEls = ctx.getElementsCallback?.call(argStr(0)) ?? const [];
         return rawEls.map(_serializeElement).toList();
+      case 'randomUuid':
+        return _randomUuid();
       case 'put':
         final k = argStr(0);
         final v = argStr(1);
@@ -556,6 +559,19 @@ class LegadoJsEngine {
     }
 
     return JsHttpResult(body: '', statusCode: 0, url: url);
+  }
+
+  static final Random _rand = Random();
+
+  /// 生成 v4 UUID（部分书源用 java.randomUUID() 拼请求参数）。
+  static String _randomUuid() {
+    final bytes = List<int>.generate(16, (_) => _rand.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    String hex(int b) => b.toRadixString(16).padLeft(2, '0');
+    final h = bytes.map(hex).join();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-'
+        '${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
   }
 
   static _PendingHttpRequest? _tryParsePendingHttp(String message) {
@@ -1004,7 +1020,21 @@ class LegadoJsEngine {
       }
     }
 
-    // 6. 变量读取
+    // 6. 宿主对象标识符（供 source.key / source.bookSourceUrl 这类属性访问）
+    if (expr == 'source') {
+      return <String, dynamic>{
+        'key': ctx.effectiveSourceKey,
+        'bookSourceUrl': ctx.baseUrl,
+        'loginUrl': '',
+        'header': '',
+        'bookSourceComment': '',
+      };
+    }
+    if (expr == 'java' || expr == 'cookie' || expr == 'console') {
+      return <String, dynamic>{};
+    }
+
+    // 7. 变量读取
     if (env.containsKey(expr)) {
       return env[expr];
     }
@@ -1019,7 +1049,19 @@ class LegadoJsEngine {
   ) {
     switch (method) {
       case 'ajax':
+      case 'connect':
         return _dispatchHostOp(ctx, 'ajax', args);
+      case 'getCookie':
+        return _dispatchHostOp(ctx, 'cookieGet', args);
+      case 'randomUUID':
+        return _dispatchHostOp(ctx, 'randomUuid', args);
+      case 'toast':
+      case 'longToast':
+        return null;
+      case 's2t':
+        return args.isEmpty ? '' : (args.first?.toString() ?? '');
+      case 'base64DecodeToByteArray':
+        return _dispatchHostOp(ctx, 'base64Decode', args);
       case 'get':
         final raw = _dispatchHostOp(ctx, 'httpGet', args);
         if (raw is Map) {
@@ -1069,6 +1111,15 @@ class LegadoJsEngine {
         return _dispatchHostOp(ctx, 'sourceSetVariable', args);
       case 'getKey':
         return ctx.effectiveSourceKey;
+      case 'get':
+        return _dispatchHostOp(ctx, 'sourceGetVariable', args);
+      case 'put':
+        return _dispatchHostOp(ctx, 'sourceSetVariable', args);
+      case 'getLoginInfoMap':
+      case 'getLoginHeaderMap':
+        return <String, dynamic>{};
+      case 'getLoginHeader':
+        return '';
       default:
         throw UnsupportedError('Unknown source.$method');
     }
@@ -1388,6 +1439,16 @@ class LegadoJsEngine {
 
     var java = {
       ajax: function(url) { return __hostCall('ajax', [String(url || '')]); },
+      // 阅读 3.0 里 connect 与 ajax 等价，很多源只写 connect，缺了会直接抛错。
+      connect: function(url) { return __hostCall('ajax', [String(url || '')]); },
+      getCookie: function(url) { return __hostCall('cookieGet', [String(url || '')]); },
+      randomUUID: function() { return __hostCall('randomUuid', []); },
+      // 提示类 API 在阅读器里没有意义，做成空实现，别让脚本报错中断。
+      toast: function() {},
+      longToast: function() {},
+      // 简体转繁体对搜索请求无影响，原样返回即可。
+      s2t: function(s) { return s == null ? '' : String(s); },
+      base64DecodeToByteArray: function(s) { return __hostCall('base64Decode', [s == null ? '' : String(s)]); },
       get: function(url, headers) {
         if (arguments.length === 1) {
           return __wrapHttpResp(__hostCall('httpGet', [String(url || '')]));
@@ -1416,7 +1477,20 @@ class LegadoJsEngine {
     var source = {
       getVariable: function() { return __hostCall('sourceGetVariable', []); },
       setVariable: function(v) { return __hostCall('sourceSetVariable', [v == null ? '' : String(v)]); },
-      getKey: function() { return p.sourceKey || baseUrl; }
+      getKey: function() { return p.sourceKey || baseUrl; },
+      // 旧写法别名：source.get() / source.put() 等价 getVariable / setVariable
+      get: function() { return __hostCall('sourceGetVariable', []); },
+      put: function(v) { return __hostCall('sourceSetVariable', [v == null ? '' : String(v)]); },
+      // 需要登录态的源：未登录时返回空表，脚本能继续走匿名分支而不是抛异常
+      getLoginInfoMap: function() { return {}; },
+      getLoginHeader: function() { return ''; },
+      getLoginHeaderMap: function() { return {}; },
+      // 属性式访问（source.key 出现频率比 getKey() 还高）
+      key: p.sourceKey || baseUrl,
+      bookSourceUrl: baseUrl,
+      loginUrl: '',
+      header: '',
+      bookSourceComment: ''
     };
 
     var cookie = {

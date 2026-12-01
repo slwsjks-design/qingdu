@@ -390,6 +390,22 @@ class SakuraDatabase {
     return [for (final row in rows) Map<String, Object?>.of(row)];
   }
 
+  /// 批量插入或替换正文净化/替换规则（单事务，避免逐条 commit）。
+  Future<void> upsertReplaceRules(List<Map<String, Object?>> rows) async {
+    if (rows.isEmpty) return;
+    await _db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final row in rows) {
+        batch.insert(
+          'replace_rules',
+          Map<String, Object?>.of(row),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
   /// 插入或替换一条正文净化/替换规则。
   Future<void> upsertReplaceRule(Map<String, Object?> row) async {
     await _db.insert(

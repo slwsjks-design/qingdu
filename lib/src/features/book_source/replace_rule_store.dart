@@ -1,9 +1,22 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/database/sakura_database.dart';
 import 'replace_rule.dart';
+
+/// 后台 isolate 解码内置净化规则 JSON。
+List<Map<String, dynamic>>? _decodeReplaceRules(String raw) {
+  final trimmed = raw.trim().replaceFirst('\uFEFF', '');
+  if (trimmed.isEmpty) return null;
+  final decoded = jsonDecode(trimmed);
+  final items = decoded is List ? decoded : <dynamic>[decoded];
+  return [
+    for (final item in items)
+      if (item is Map) Map<String, dynamic>.from(item),
+  ];
+}
 
 /// 规则导入统计。
 class ReplaceRuleImportReport {
@@ -223,6 +236,49 @@ class ReplaceRuleStore extends ChangeNotifier {
       updated: updated,
       skipped: (total - parsed.length).clamp(0, total),
     );
+  }
+
+  /// 内置净化规则一次性导入：解析放到后台 isolate，写库走单事务，
+  /// 导入结束只通知一次，避免逐条 await + 逐条 notify 造成启动卡顿。
+  Future<ReplaceRuleImportReport> ensureBuiltinRules() async {
+    try {
+      final raw = await rootBundle.loadString(
+        'assets/sources/builtin_replace_rules.json',
+      );
+      final decoded = await compute(_decodeReplaceRules, raw);
+      if (decoded == null) {
+        return const ReplaceRuleImportReport(error: '内置净化规则格式不正确');
+      }
+      final parsed = decoded
+          .map((item) => ReplaceRule.fromJson(Map<String, dynamic>.from(item)))
+          .where((rule) => rule.pattern.isNotEmpty)
+          .toList();
+      if (parsed.isEmpty) {
+        return const ReplaceRuleImportReport(error: '未解析到有效净化规则');
+      }
+      var added = 0;
+      var updated = 0;
+      for (final rule in parsed) {
+        if (_rules.any((r) => r.id == rule.id)) {
+          updated++;
+        } else {
+          added++;
+        }
+      }
+      _rules
+        ..removeWhere((r) => parsed.any((p) => p.id == r.id))
+        ..addAll(parsed)
+        ..sort(_compare);
+      await _db?.upsertReplaceRules(parsed.map((r) => r.toRow()).toList());
+      notifyListeners();
+      return ReplaceRuleImportReport(
+        added: added,
+        updated: updated,
+        skipped: 0,
+      );
+    } catch (e) {
+      return ReplaceRuleImportReport(error: '读取内置净化规则失败：$e');
+    }
   }
 
   /// 导出为 Legado 3.0 兼容 JSON 数组。

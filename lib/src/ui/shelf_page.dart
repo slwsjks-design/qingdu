@@ -37,7 +37,6 @@ import 'source/source_search_page.dart';
 import 'widgets/book_cover.dart';
 import 'widgets/cute.dart';
 import 'widgets/pet_guide_overlay.dart';
-import 'widgets/sakura_petals.dart';
 
 class ShelfPage extends StatefulWidget {
   const ShelfPage({
@@ -65,16 +64,6 @@ class _ShelfPageState extends State<ShelfPage> {
 
   /// 当前分组筛选：null = 全部，'' = 未分组，其余为分组名。
   String? _groupFilter;
-
-  /// 空书架的台词。
-  static const _emptyShelfLines = [
-    '书架上还空着哦',
-    '点右下角的＋导入你的书吧',
-    'TXT 和 EPUB 都可以的',
-    '要一起等一本书到来吗？',
-    '嘘……在等你的故事呢',
-    '先放一本书进来，好不好？',
-  ];
 
   @override
   void initState() {

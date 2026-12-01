@@ -77,7 +77,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
     // 书源在别的页面被导入 / 启用 / 删除时（本页常驻 IndexedStack），
     // 及时刷新可用源列表，避免用户导入后回到发现页仍是空的。
     widget.sourceStore.addListener(_onStoreChanged);
-    _reloadSources(autoSelect: true);
+    // 首次切入时不要在 build 阶段同步扫 6000+ 条书源（会卡住底栏切换动画），
+    // 先让页面画出来，再在下一帧做扫描。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _reloadSources(autoSelect: true);
+    });
   }
 
   @override
@@ -113,11 +118,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 
   /// 重新枚举支持发现页的书源。
-  void _reloadSources({bool autoSelect = false}) {
-    final list = _repo.exploreCapableSources();
+  void _reloadSources({bool autoSelect = false, bool force = false}) {
+    if (force) OnlineRepo.clearExploreCategoryCache();
+    final list = _repo.exploreCapableSources(force: force);
     setState(() {
       _sources = list;
-      _stats = _repo.exploreStats();
+      _stats = _repo.exploreStats(force: force);
       if (list.isNotEmpty && (_source == null || autoSelect)) {
         _source = list.first;
         _categories = OnlineRepo.parseExploreCategories(list.first);
@@ -211,7 +217,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
             onPressed: _findSource,
           ),
           IconButton(
-            onPressed: () => _reloadSources(),
+            onPressed: () => _reloadSources(force: true),
             icon: const Icon(Icons.refresh_rounded),
             tooltip: '重新检测书源',
           ),
@@ -257,20 +263,32 @@ class _DiscoverPageState extends State<DiscoverPage> {
                   onChanged: (v) => update(() => filter = v.toLowerCase()),
                 ),
                 Expanded(
-                  child: ListView(
-                    children: [
-                      for (final s in _sources.where(
-                        (s) =>
-                            '${s.bookSourceName} ${s.bookSourceGroup} ${s.bookSourceUrl}'
-                                .toLowerCase()
-                                .contains(filter),
-                      ))
-                        ListTile(
-                          title: Text(s.bookSourceName),
-                          subtitle: Text(s.bookSourceUrl),
-                          onTap: () => Navigator.pop(ctx, s),
-                        ),
-                    ],
+                  // 用 builder 惰性构建：上千个书源时一次性建树会卡住弹层。
+                  child: Builder(
+                    builder: (ctx) {
+                      final matched = _sources
+                          .where(
+                            (s) =>
+                                '${s.bookSourceName} ${s.bookSourceGroup} ${s.bookSourceUrl}'
+                                    .toLowerCase()
+                                    .contains(filter),
+                          )
+                          .toList(growable: false);
+                      if (matched.isEmpty) {
+                        return const Center(child: Text('没有匹配的书源'));
+                      }
+                      return ListView.builder(
+                        itemCount: matched.length,
+                        itemBuilder: (ctx, i) {
+                          final s = matched[i];
+                          return ListTile(
+                            title: Text(s.bookSourceName),
+                            subtitle: Text(s.bookSourceUrl),
+                            onTap: () => Navigator.pop(ctx, s),
+                          );
+                        },
+                      );
+                    },
                   ),
                 ),
               ],
@@ -358,26 +376,28 @@ class _DiscoverPageState extends State<DiscoverPage> {
         children: [
           Icon(Icons.source_rounded, size: 18, color: scheme.primary),
           const SizedBox(width: 8),
+          // 不再用 DropdownButton 承载上千个书源：它会为每个源构建一个
+          // DropdownMenuItem，切到发现页时一次性建树几百上千个 Widget，
+          // 是明显的卡顿来源。改成一行可点击标题 + 可搜索的底部弹层。
           Expanded(
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<BookSource>(
-                value: _source,
-                isExpanded: true,
-                isDense: true,
-                items: [
-                  for (final s in _sources)
-                    DropdownMenuItem(
-                      value: s,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: _sources.isEmpty ? null : _findSource,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Expanded(
                       child: Text(
-                        s.bookSourceName,
+                        _source?.bookSourceName ?? '选择书源',
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 14),
                       ),
                     ),
-                ],
-                onChanged: (v) {
-                  if (v != null) _selectSource(v);
-                },
+                    const Icon(Icons.expand_more_rounded, size: 20),
+                  ],
+                ),
               ),
             ),
           ),

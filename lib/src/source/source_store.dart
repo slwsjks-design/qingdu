@@ -14,6 +14,12 @@ import 'package:flutter/services.dart' show rootBundle;
 import '../platform/native_bridge.dart';
 import 'models.dart';
 
+/// 在后台 isolate 里解码内置书源 JSON（44MB，避免阻塞 UI 线程）。
+List<dynamic>? _decodeBuiltinSources(String raw) {
+  final decoded = jsonDecode(raw);
+  return decoded is List ? decoded : null;
+}
+
 /// 导入结果统计。
 class SourceImportReport {
   const SourceImportReport({
@@ -58,6 +64,11 @@ class SourceStore extends ChangeNotifier with ReliablePersistence {
 
   List<BookSource> get sources => List.unmodifiable(_sources);
 
+  /// 数据版本号：每次增删改 +1。下游缓存（如发现页的可用源列表）据此失效，
+  /// 避免每次都重新解析 6000+ 条书源的 exploreUrl。
+  int get revision => _revision;
+  int _revision = 0;
+
   int get enabledCount => _sources.where((s) => s.enabled).length;
 
   bool get isEmpty => _sources.isEmpty;
@@ -71,6 +82,11 @@ class SourceStore extends ChangeNotifier with ReliablePersistence {
 
   List<BookSource> get enabled =>
       _sources.where((s) => s.enabled).toList(growable: false);
+
+  void _notifyChanged() {
+    _revision++;
+    notifyListeners();
+  }
 
   // ---------- 加载 / 保存 ----------
 
@@ -94,7 +110,7 @@ class SourceStore extends ChangeNotifier with ReliablePersistence {
     } catch (_) {
       // 读取失败时以空列表启动
     }
-    notifyListeners();
+    _notifyChanged();
   }
 
   // ---------- 变更 ----------
@@ -119,7 +135,7 @@ class SourceStore extends ChangeNotifier with ReliablePersistence {
     }
     if (added + updated > 0) {
       _saveSoon();
-      notifyListeners();
+      _notifyChanged();
     }
     return (added: added, updated: updated);
   }
@@ -129,7 +145,7 @@ class SourceStore extends ChangeNotifier with ReliablePersistence {
     _sources.removeWhere((s) => s.bookSourceUrl == url);
     if (_sources.length != before) {
       _saveSoon();
-      notifyListeners();
+      _notifyChanged();
     }
   }
 
@@ -138,7 +154,7 @@ class SourceStore extends ChangeNotifier with ReliablePersistence {
     if (i < 0 || _sources[i].enabled == value) return;
     _sources[i] = _sources[i].copyWith(enabled: value);
     _saveSoon();
-    notifyListeners();
+    _notifyChanged();
   }
 
   /// 批量设置启用状态（书源管理「批量管理」用）。
@@ -156,7 +172,7 @@ class SourceStore extends ChangeNotifier with ReliablePersistence {
     }
     if (changed > 0) {
       _saveSoon();
-      notifyListeners();
+      _notifyChanged();
     }
     return changed;
   }
@@ -170,7 +186,7 @@ class SourceStore extends ChangeNotifier with ReliablePersistence {
     final removed = before - _sources.length;
     if (removed > 0) {
       _saveSoon();
-      notifyListeners();
+      _notifyChanged();
     }
     return removed;
   }
@@ -238,9 +254,23 @@ class SourceStore extends ChangeNotifier with ReliablePersistence {
       );
       final trimmed = text.trim().replaceFirst('\uFEFF', '');
       if (trimmed.isEmpty) return 0;
-      final decoded = jsonDecode(trimmed);
+      // 44MB / 6813 条：JSON 解码放到后台 isolate，对象构造分批让出事件循环，
+      // 避免冷启动阶段长时间占用 UI isolate 导致掉帧或 ANR。
+      final decoded = await compute(_decodeBuiltinSources, trimmed);
+      if (decoded == null) return 0;
       final removed = _dropLegacyBuiltinSourcesDecoded(decoded);
-      final items = BookSource.listFromJson(decoded);
+      final items = <BookSource>[];
+      for (var i = 0; i < decoded.length; i++) {
+        if (i % 400 == 0) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        try {
+          final parsed = BookSource.fromJson(decoded[i]);
+          if (parsed.bookSourceUrl.isNotEmpty) items.add(parsed);
+        } catch (_) {
+          // 跳过坏条目
+        }
+      }
       var changed = 0;
       if (items.isNotEmpty) {
         final indexByUrl = <String, int>{
@@ -258,6 +288,12 @@ class SourceStore extends ChangeNotifier with ReliablePersistence {
             final candidate = s.enabled == existing.enabled
                 ? s
                 : s.copyWith(enabled: existing.enabled);
+            // 先用轻量字段快速判等，避免每条都做两次完整 JSON 编码。
+            if (existing.lastUpdateTime == candidate.lastUpdateTime &&
+                existing.bookSourceName == candidate.bookSourceName &&
+                existing.bookSourceGroup == candidate.bookSourceGroup) {
+              continue;
+            }
             if (jsonEncode(existing.toJson()) !=
                 jsonEncode(candidate.toJson())) {
               _sources[i] = candidate;
@@ -269,7 +305,7 @@ class SourceStore extends ChangeNotifier with ReliablePersistence {
       final totalChanged = changed + removed;
       if (totalChanged > 0) {
         _saveSoon();
-        notifyListeners();
+        _notifyChanged();
         await flush();
       }
       return totalChanged;

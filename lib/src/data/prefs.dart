@@ -114,7 +114,7 @@ class AppPrefs extends ChangeNotifier with ReliablePersistence {
   ///
   /// 用户反馈：「书源搜索能不能设置线程，搜索太难了」——多书源搜索时同时
   /// 请求的书源个数，调大能更快出结果，但弱网/低端机上容易被限流。
-  int searchConcurrency = 8;
+  int searchConcurrency = 6; // 解析在 UI isolate 上：6 并发是速度与稳定的折中
 
   /// 「人物」X-Ray：正文里的人名是否高亮。
   ///
@@ -214,6 +214,13 @@ class AppPrefs extends ChangeNotifier with ReliablePersistence {
   /// 兼容 OpenAI Chat Completions 的接口地址（如 https://api.openai.com/v1）。
 
   int searchTimeout = 15;
+
+  /// 搜索时是否包含 @js 脚本书源。
+  ///
+  /// 默认关闭：@js 源会在 UI isolate 上同步执行脚本，脚本里只要有一个
+  /// 大循环/死循环，整个 App 就会 ANR（实测已复现多次）。而且这批源
+  /// 本身大多已失效，开着收益低、风险高。需要时可在搜索设置里打开。
+  bool searchIncludeJsSources = false;
   String customFontPath = '';
   String customBackgroundPath = '';
   double customBackgroundOpacity = 0.35;
@@ -331,6 +338,13 @@ class AppPrefs extends ChangeNotifier with ReliablePersistence {
     notifyListeners();
   }
 
+  void setSearchIncludeJsSources(bool v) {
+    if (searchIncludeJsSources == v) return;
+    searchIncludeJsSources = v;
+    _saveSoon();
+    notifyListeners();
+  }
+
   void setSearchOptions(int count, int seconds) {
     searchConcurrency = count.clamp(1, 999);
     OnlineRepo.defaultConcurrency = searchConcurrency;
@@ -369,6 +383,9 @@ class AppPrefs extends ChangeNotifier with ReliablePersistence {
   // ---- 首次启动 ----
   /// 是否已同意首启的「使用条款与声明」（同意后才进入新手引导）。
   bool agreementAccepted = false;
+
+  /// 内置净化规则是否已导入（本地内置版专用）
+  bool builtinRulesApplied = false;
 
   // ---- 更新检查 ----
   /// 启动时自动检查更新（默认开启；设置页可关闭）。
@@ -448,7 +465,7 @@ class AppPrefs extends ChangeNotifier with ReliablePersistence {
                 40,
               );
           searchConcurrency =
-              ((data['searchConcurrency'] as num?)?.toInt() ?? 8).clamp(1, 999);
+              ((data['searchConcurrency'] as num?)?.toInt() ?? 6).clamp(1, 999);
           // v8：正文上下留白 + 页眉页脚开关（用户反馈：想自己定这些距离）
           readerPaddingTop =
               ((data['readerPaddingTop'] as num?)?.toDouble() ?? 30).clamp(
@@ -515,6 +532,7 @@ class AppPrefs extends ChangeNotifier with ReliablePersistence {
           guideSeen = data['guideSeen'] as bool? ?? false;
           // v6：首启使用条款
           agreementAccepted = data['agreementAccepted'] as bool? ?? false;
+          builtinRulesApplied = data['builtinRulesApplied'] as bool? ?? false;
           // v7：更新检查
           autoCheckUpdate = data['autoCheckUpdate'] as bool? ?? true;
           showPerformanceOverlay =
@@ -522,6 +540,8 @@ class AppPrefs extends ChangeNotifier with ReliablePersistence {
           highRefreshRate = data['highRefreshRate'] as bool? ?? true;
           skipUpdateVersion = data['skipUpdateVersion'] as String? ?? '';
           // v9：AI 助手接口配置
+          searchIncludeJsSources =
+              data['searchIncludeJsSources'] as bool? ?? false;
           searchTimeout = ((data['searchTimeout'] as num?)?.toInt() ?? 15)
               .clamp(5, 30);
           customFontPath = data['customFontPath'] as String? ?? '';
@@ -1058,6 +1078,14 @@ class AppPrefs extends ChangeNotifier with ReliablePersistence {
     notifyListeners();
   }
 
+  /// 标记内置净化规则已导入。
+  void setBuiltinRulesApplied(bool v) {
+    if (builtinRulesApplied == v) return;
+    builtinRulesApplied = v;
+    _saveSoon();
+    notifyListeners();
+  }
+
   /// 启动时自动检查更新开关。
   void setShowSplashAnimation(bool value) {
     if (showSplashAnimation == value) return;
@@ -1237,6 +1265,7 @@ class AppPrefs extends ChangeNotifier with ReliablePersistence {
         'ttsEngine': ttsEngine,
         'guideSeen': guideSeen,
         'agreementAccepted': agreementAccepted,
+        'builtinRulesApplied': builtinRulesApplied,
         'autoCheckUpdate': autoCheckUpdate,
         'showPerformanceOverlay': showPerformanceOverlay,
         'highRefreshRate': highRefreshRate,
@@ -1249,6 +1278,7 @@ class AppPrefs extends ChangeNotifier with ReliablePersistence {
         'customSplashPath': customSplashPath,
         'searchConcurrency': searchConcurrency,
         'searchTimeout': searchTimeout,
+        'searchIncludeJsSources': searchIncludeJsSources,
         'xrayHighlight': xrayHighlight,
         'ttsVoice': ttsVoice,
         'ttsVoicePack': ttsVoicePack,
